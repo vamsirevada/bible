@@ -106,8 +106,6 @@ export async function searchBible(query: string, language: string): Promise<Vers
     const jsonText = response.text;
     if (!jsonText) return [];
 
-    // Map the response to our internal structure, combining book/chapter/verse into text or handling them nicely in UI
-    // Here we'll return a structure that fits Verse[] but we might need to include metadata in the text for display
     const data = JSON.parse(jsonText);
     
     return data.results.map((r: any) => ({
@@ -118,5 +116,38 @@ export async function searchBible(query: string, language: string): Promise<Vers
   } catch (error) {
     console.error("Search Error:", error);
     return [];
+  }
+}
+
+export async function generateVerseImage(verseText: string): Promise<string | null> {
+  // Using gemini-2.5-flash-image for image generation as per requirements
+  const model = 'gemini-2.5-flash-image';
+  const prompt = `Create a high-quality, 3D Pixar-style animation movie scene representing this bible verse: "${verseText}". 
+  The style should be cute, colorful, friendly, with soft lighting and expressive characters suitable for all ages. No text in the image.`;
+
+  try {
+    const response = await ai.models.generateContent({
+      model: model,
+      contents: {
+        parts: [{ text: prompt }]
+      },
+      config: {
+        imageConfig: {
+          aspectRatio: "1:1"
+        }
+      }
+    });
+
+    if (response.candidates?.[0]?.content?.parts) {
+      for (const part of response.candidates[0].content.parts) {
+        if (part.inlineData) {
+          return `data:${part.inlineData.mimeType};base64,${part.inlineData.data}`;
+        }
+      }
+    }
+    return null;
+  } catch (error) {
+    console.error("Image Generation Error:", error);
+    throw error;
   }
 }

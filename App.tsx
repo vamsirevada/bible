@@ -2,11 +2,11 @@ import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { createRoot } from 'react-dom/client';
 import { 
   BookIcon, HomeIcon, SearchIcon, BookmarkIcon, SettingsIcon, 
-  ChevronRight, ChevronDown, SunIcon, MoonIcon, ArrowLeft, TypeIcon 
+  ChevronRight, ChevronDown, SunIcon, MoonIcon, ArrowLeft, TypeIcon, SparklesIcon 
 } from './components/Icons';
 import { ViewType, NavigationState, Settings, Book, Verse, ChapterContent, Bookmark } from './types';
 import { OLD_TESTAMENT, NEW_TESTAMENT, ALL_BOOKS, LANGUAGES } from './constants';
-import { fetchChapter, searchBible } from './services/geminiService';
+import { fetchChapter, searchBible, generateVerseImage } from './services/geminiService';
 
 // --- Shared UI Components ---
 
@@ -119,17 +119,28 @@ const ReaderView = ({
   chapter, 
   settings, 
   onToggleBookmark,
-  bookmarks
+  bookmarks,
+  onNavigate
 }: { 
   book: Book, 
   chapter: number, 
   settings: Settings,
   onToggleBookmark: (verse: Verse, book: Book, ch: number) => void,
-  bookmarks: Bookmark[]
+  bookmarks: Bookmark[],
+  onNavigate: (direction: 'next' | 'prev') => void
 }) => {
   const [content, setContent] = useState<ChapterContent | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Image Generation State
+  const [activeImageVerse, setActiveImageVerse] = useState<Verse | null>(null);
+  const [generatedImageUrl, setGeneratedImageUrl] = useState<string | null>(null);
+  const [imageLoading, setImageLoading] = useState(false);
+
+  // Swipe State
+  const [touchStart, setTouchStart] = useState<{ x: number, y: number } | null>(null);
+  const [touchEnd, setTouchEnd] = useState<{ x: number, y: number } | null>(null);
 
   useEffect(() => {
     let mounted = true;
@@ -157,6 +168,49 @@ const ReaderView = ({
     return bookmarks.some(b => b.bookId === book.id && b.chapter === chapter && b.verse === verseNum);
   };
 
+  const handleVerseClick = async (verse: Verse) => {
+    setActiveImageVerse(verse);
+    setGeneratedImageUrl(null);
+    setImageLoading(true);
+    
+    try {
+      // Small delay to allow modal to open
+      await new Promise(r => setTimeout(r, 100));
+      const imageUrl = await generateVerseImage(verse.text);
+      setGeneratedImageUrl(imageUrl);
+    } catch (e) {
+      console.error(e);
+      // Keep active verse open to show error or allow retry, handled in UI by checking loading/url
+    } finally {
+      setImageLoading(false);
+    }
+  };
+
+  const onTouchStart = (e: React.TouchEvent) => {
+    setTouchEnd(null);
+    setTouchStart({ x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY });
+  };
+
+  const onTouchMove = (e: React.TouchEvent) => {
+    setTouchEnd({ x: e.targetTouches[0].clientX, y: e.targetTouches[0].clientY });
+  };
+
+  const onTouchEnd = () => {
+    if (!touchStart || !touchEnd) return;
+    const distanceX = touchStart.x - touchEnd.x;
+    const distanceY = touchStart.y - touchEnd.y;
+    const isHorizontal = Math.abs(distanceX) > Math.abs(distanceY);
+
+    // Threshold of 50px for swipe
+    if (isHorizontal && Math.abs(distanceX) > 50) {
+      if (distanceX > 0) {
+        onNavigate('next');
+      } else {
+        onNavigate('prev');
+      }
+    }
+  };
+
   const fontSizeClasses = {
     1: 'text-base',
     2: 'text-lg',
@@ -167,36 +221,112 @@ const ReaderView = ({
   if (error) return <div className="p-8 text-center text-red-500">{error}</div>;
 
   return (
-    <div className={`max-w-3xl mx-auto p-4 sm:p-8 pb-32 font-serif ${fontSizeClasses[settings.fontSize as 1|2|3]}`}>
-       <div className="mb-8 pb-4 border-b border-gray-200 dark:border-gray-800">
-         <h1 className="text-4xl font-bold mb-2">{book.name} {chapter}</h1>
-         <span className="inline-block px-2 py-1 bg-gray-100 dark:bg-gray-800 text-xs rounded text-gray-500 uppercase tracking-wide">
-           {settings.language}
-         </span>
-       </div>
+    <>
+      <div 
+        className={`max-w-3xl mx-auto p-4 sm:p-8 pb-32 font-serif ${fontSizeClasses[settings.fontSize as 1|2|3]} min-h-[60vh]`}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+      >
+         <div className="mb-8 pb-4 border-b border-gray-200 dark:border-gray-800">
+           <h1 className="text-4xl font-bold mb-2">{book.name} {chapter}</h1>
+           <span className="inline-block px-2 py-1 bg-gray-100 dark:bg-gray-800 text-xs rounded text-gray-500 uppercase tracking-wide">
+             {settings.language}
+           </span>
+         </div>
 
-       <div className="space-y-4">
-         {content?.verses.map((verse) => (
-           <div 
-             key={verse.number} 
-             className="group relative pl-2 hover:bg-gray-50 dark:hover:bg-white/5 rounded transition-colors -ml-2 p-1"
-           >
-             <sup className="text-xs text-gray-400 font-sans mr-2 select-none absolute left-0 top-2 -translate-x-full pr-2 opacity-0 group-hover:opacity-100 transition-opacity">
-               {verse.number}
-             </sup>
-             <span className="font-bold text-gray-400 text-xs mr-2 select-none">{verse.number}</span>
-             <span>{verse.text}</span>
-             
-             <button 
-               onClick={() => onToggleBookmark(verse, book, chapter)}
-               className={`absolute right-0 top-1 opacity-0 group-hover:opacity-100 transition-opacity p-2 rounded-full hover:bg-gray-200 dark:hover:bg-gray-700 ${isBookmarked(verse.number) ? 'text-yellow-500 opacity-100' : 'text-gray-400'}`}
+         <div className="space-y-1">
+           {content?.verses.map((verse) => (
+             <div 
+               key={verse.number} 
+               className="group relative pl-2 hover:bg-gray-50 dark:hover:bg-white/5 rounded transition-colors -ml-2 py-1 cursor-pointer"
+               onClick={() => handleVerseClick(verse)}
              >
-               <BookmarkIcon className="w-4 h-4" filled={isBookmarked(verse.number)} />
-             </button>
-           </div>
-         ))}
-       </div>
-    </div>
+               {/* Verse Number - Gutter style, hover only */}
+               <div className="absolute right-full top-0 h-full flex items-start pt-1.5 pr-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                 <span className="text-[10px] text-gray-400 font-sans select-none tabular-nums text-right min-w-[1.5rem]">{verse.number}</span>
+               </div>
+               
+               {/* Verse Text */}
+               <span className="leading-relaxed text-gray-800 dark:text-gray-200">{verse.text}</span>
+               
+               {/* Actions Toolbar - Hover Only, Right Floating */}
+               <div className="absolute right-2 -top-3 opacity-0 group-hover:opacity-100 transition-all duration-200 z-10">
+                 <div className="flex items-center gap-0.5 bg-white dark:bg-notion-bgDark shadow-lg border border-notion-border dark:border-notion-borderDark rounded-md p-1 transform translate-y-2 group-hover:translate-y-0">
+                    <button 
+                      onClick={(e) => { e.stopPropagation(); onToggleBookmark(verse, book, chapter); }}
+                      className={`p-1.5 rounded hover:bg-notion-hover dark:hover:bg-notion-hoverDark transition-colors ${isBookmarked(verse.number) ? 'text-red-500' : 'text-gray-400'}`}
+                      title="Bookmark"
+                    >
+                      <BookmarkIcon className="w-4 h-4" filled={isBookmarked(verse.number)} />
+                    </button>
+                    <div className="w-px h-3 bg-gray-200 dark:bg-gray-700 mx-1"></div>
+                    <button
+                      onClick={(e) => { 
+                          e.stopPropagation();
+                          handleVerseClick(verse); 
+                      }}
+                      className="p-1.5 rounded hover:bg-notion-hover dark:hover:bg-notion-hoverDark transition-colors text-indigo-500" 
+                      title="Visualize Verse"
+                    >
+                      <SparklesIcon className="w-4 h-4" />
+                    </button>
+                 </div>
+               </div>
+             </div>
+           ))}
+         </div>
+         
+         <div className="mt-12 flex justify-between text-sm text-gray-400 border-t border-gray-100 dark:border-gray-800 pt-6">
+            <span>Swipe left for next chapter</span>
+            <span>Swipe right for previous</span>
+         </div>
+      </div>
+
+      {/* Image Generation Modal */}
+      {activeImageVerse && (
+        <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-md flex items-center justify-center p-4" onClick={() => setActiveImageVerse(null)}>
+          <div className="bg-white dark:bg-notion-bgDark w-full max-w-lg rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]" onClick={e => e.stopPropagation()}>
+            <div className="p-4 border-b border-gray-100 dark:border-gray-800 flex justify-between items-center">
+              <span className="font-bold text-sm uppercase tracking-wider text-gray-500">
+                {book.name} {chapter}:{activeImageVerse.number}
+              </span>
+              <button onClick={() => setActiveImageVerse(null)} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-full">
+                ✕
+              </button>
+            </div>
+            
+            <div className="flex-1 overflow-y-auto p-6 flex flex-col items-center">
+              <p className="font-serif text-lg text-center mb-6 leading-relaxed">
+                "{activeImageVerse.text}"
+              </p>
+
+              <div className="w-full aspect-square bg-gray-50 dark:bg-black rounded-xl flex items-center justify-center overflow-hidden border border-gray-100 dark:border-gray-800 relative">
+                {imageLoading ? (
+                  <div className="flex flex-col items-center text-gray-400">
+                    <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-indigo-500 mb-3"></div>
+                    <span className="text-sm font-medium animate-pulse">Creating Pixar magic...</span>
+                  </div>
+                ) : generatedImageUrl ? (
+                  <img src={generatedImageUrl} alt="Verse illustration" className="w-full h-full object-cover animate-fade-in" />
+                ) : (
+                  <div className="text-center p-4">
+                    <p className="text-gray-400 mb-2">Could not generate image.</p>
+                    <Button onClick={() => handleVerseClick(activeImageVerse)} variant="outline" className="text-xs">Retry</Button>
+                  </div>
+                )}
+                
+                {!imageLoading && generatedImageUrl && (
+                    <div className="absolute bottom-3 right-3">
+                         <span className="bg-black/50 text-white text-[10px] px-2 py-1 rounded backdrop-blur-md">AI Generated</span>
+                    </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 };
 
@@ -351,6 +481,53 @@ const App = () => {
     }
   };
 
+  const handleNavigateChapter = (direction: 'next' | 'prev') => {
+    const current = navStack[navStack.length - 1];
+    if (current.view !== ViewType.CHAPTER || !current.bookId || !current.chapter) return;
+
+    const bookIndex = ALL_BOOKS.findIndex(b => b.id === current.bookId);
+    if (bookIndex === -1) return;
+
+    const book = ALL_BOOKS[bookIndex];
+    let nextBookId = book.id;
+    let nextChapter = current.chapter;
+
+    if (direction === 'next') {
+      if (nextChapter < book.chapters) {
+        nextChapter++;
+      } else if (bookIndex < ALL_BOOKS.length - 1) {
+        // Go to next book, chapter 1
+        nextBookId = ALL_BOOKS[bookIndex + 1].id;
+        nextChapter = 1;
+      } else {
+        return; // End of Bible
+      }
+    } else {
+      if (nextChapter > 1) {
+        nextChapter--;
+      } else if (bookIndex > 0) {
+        // Go to previous book, last chapter
+        const prevBook = ALL_BOOKS[bookIndex - 1];
+        nextBookId = prevBook.id;
+        nextChapter = prevBook.chapters;
+      } else {
+        return; // Start of Bible
+      }
+    }
+
+    // Update the current view in the stack to effectively "swipe" to the new page
+    // without polluting the back history with every single chapter turn
+    setNavStack(prev => {
+      const newStack = [...prev];
+      newStack[newStack.length - 1] = {
+        ...newStack[newStack.length - 1],
+        bookId: nextBookId,
+        chapter: nextChapter
+      };
+      return newStack;
+    });
+  };
+
   const toggleBookmark = (verse: Verse, book: Book, ch: number) => {
     const exists = bookmarks.find(b => b.bookId === book.id && b.chapter === ch && b.verse === verse.number);
     if (exists) {
@@ -386,6 +563,7 @@ const App = () => {
             settings={settings}
             onToggleBookmark={toggleBookmark}
             bookmarks={bookmarks}
+            onNavigate={handleNavigateChapter}
           />
         ) : <div />;
       case ViewType.SEARCH:
