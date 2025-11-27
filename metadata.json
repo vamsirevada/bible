@@ -1,0 +1,5 @@
+{
+  "name": "Holy Bible India",
+  "description": "A Notion-style, minimalist Bible application powered by Gemini, featuring modular navigation, deep search, and multi-language support.",
+  "requestFramePermissions": []
+}
